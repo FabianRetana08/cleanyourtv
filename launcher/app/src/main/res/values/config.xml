@@ -120,6 +120,7 @@
          answers the channel URI with "unsupported" (Redmi X65, MiTV-NSOP0:
          com.xiaomi.mitv.tvplayer/.ExternalSourceActivity opens its HDMI 1 / HDMI 2 / AV overlay). Leave empty to omit. -->
     <string name="input_action" translatable="false"></string>
+    <string name="mapped_input_extra" translatable="false">input</string>
     <!-- Inputs menu: a scheme to send the input's passthrough URI with instead of content:// (and no channel MIME
          type). YaOS: live-tv. Its source player answers live-tv://android.media.tv/passthrough/<input>, while the
          content:// URI goes to its channel player, which resumes the last film it played. Leave empty to omit. -->

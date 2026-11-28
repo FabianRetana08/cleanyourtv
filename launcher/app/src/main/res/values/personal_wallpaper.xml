@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <bool name="wallpaper_personalization">false</bool>
+    <bool name="cvte_tv_home">false</bool>
+    <string name="wallpaper_personalization">Personalization</string>
+    <string name="wallpaper_black">Pure black</string>
+    <string name="wallpaper_graphite">Graphite gray</string>
+    <string name="wallpaper_night">Midnight blue gradient</string>
+    <string name="wallpaper_minimal">Minimal dark gradient</string>
+    <string name="preferred_store">Preferred store shortcut</string>
+    <string name="preferred_store_default">Keep existing shortcuts</string>
+    <string name="wallpaper_custom">Custom image</string>
+    <string name="wallpaper_apply">Apply</string>
+    <string name="wallpaper_import">Import image</string>
+    <string name="wallpaper_reset">Restore black</string>
+    <string name="wallpaper_darkness">Darkness · %1$d%%</string>
+    <string name="app_bar_opacity">App bar opacity · %1$d%%</string>
+    <string name="tile_add_favourite">Add to favorites</string>
+    <string name="wallpaper_no_picker">This TV has no image picker.</string>
+    <string name="wallpaper_internal_storage">Internal storage</string>
+    <string name="wallpaper_shared_storage">Internal storage and USB</string>
+    <string name="wallpaper_android_picker">Android file picker</string>
+    <string name="wallpaper_parent_folder">Back</string>
+    <string name="wallpaper_no_files">No supported images or folders.</string>
+    <string name="wallpaper_import_failed">The image could not be imported.</string>
+    <string name="coaxial_tv">TV / Coaxial</string>
+</resources>

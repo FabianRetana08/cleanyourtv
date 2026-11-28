@@ -69,6 +69,7 @@
         </LinearLayout>
 
         <TextView
+            android:id="@+id/legacyDockOpacityLabel"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="18dp"
@@ -106,6 +107,20 @@
             <TextView android:id="@+id/clock12" style="@style/SettingsColumnChoice" android:text="@string/clock_format_12" />
             <TextView android:id="@+id/clock24" style="@style/SettingsColumnChoice" android:text="@string/clock_format_24" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/personalizationChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="28dp"
+            android:text="@string/wallpaper_personalization"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/preferredStoreChoice"
+            style="@style/SettingsRow"
+            android:layout_marginTop="10dp"
+            android:text="@string/preferred_store"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/wallpaperChoice"

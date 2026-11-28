@@ -15,10 +15,12 @@ import android.graphics.Outline;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
+import android.util.LruCache;
 import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -74,6 +76,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         final String pkg;
         final Drawable banner;
         final Drawable icon;
+        ResolveInfo artworkSource;
+        ComponentName previousSlot;
         /** Text under the tile when it is focused in the grid: the label, plus the caption for a card. */
         final String name;
         /** Ambient glow colour; 0 until sampled from the banner, or the card's accent from the start. */
@@ -96,6 +100,18 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             this.ambient = accent;
         }
     }
+
+    private static final class Artwork {
+        final Drawable banner, icon;
+
+        Artwork(Drawable banner, Drawable icon) {
+            this.banner = banner;
+            this.icon = icon;
+        }
+    }
+
+    private final LruCache<String, Artwork> artwork = new LruCache<>(16);
+    private int artworkWidth;
 
     static final float FOCUS_SCALE = 1.10f;
     /** Design size of a tile (dp); tiles shrink from here when the columns don't fit, see tileWidthPx. */
@@ -259,6 +275,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
      */
     void reload(List<Cards.Card> cards, List<ResolveInfo> leanback) {
         PackageManager pm = ctx.getPackageManager();
+        boolean portable = ctx.getResources().getBoolean(R.bool.wallpaper_personalization);
+        String preferredStore = portable ? PreferredStore.current(ctx) : "";
         // The LEANBACK query is shared with the module-card check (MainActivity); copy it before adding
         // library apps so the caller's list stays as it was.
         List<ResolveInfo> found = new ArrayList<>(leanback);
@@ -268,6 +286,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         // Copy before merging: LibraryApps.load() may return an immutable empty set (#419).
         Set<String> added = new HashSet<>(LibraryApps.load(ctx));
         added.addAll(libraryPreload);
+        if (!preferredStore.isEmpty()) added.add(preferredStore);
         Set<String> removed = LibraryApps.loadRemoved(ctx);
         if (!added.isEmpty()) {
             Set<String> seen = new HashSet<>(tvPackages);
@@ -295,21 +314,16 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             // redraw the tile name as something else (#117).
             String label = card != null ? card.label : Cards.cleanLabel(
                     appLabels.containsKey(pkg) ? appLabels.get(pkg) : String.valueOf(ri.loadLabel(pm)), pkg);
-            if (!seen.add(pkg + '\n' + label)) continue;
-            Drawable banner = null;
-            // uniform_tiles draws the icon, so an app's banner is never loaded. A module card keeps its banner.
-            if (!(uniformTiles && card == null)) {
-                banner = bundledBanner(appBanners.get(pkg));
-                if (banner == null) banner = iconTiles.contains(pkg) ? iconBanner(ri.loadIcon(pm)) : loadBanner(pm, ri);
-            }
-            // The icon is only drawn (and sampled for the glow) when there is no banner, so a tile with a
-            // banner skips loading and decoding it.
-            Drawable icon = banner == null ? ri.loadIcon(pm) : null;
+            String identity = portable ? pkg : pkg + '\n' + label;
+            if (!seen.add(identity)) continue;
+            Entry entry;
             if (card != null) {
-                fresh.add(new Entry(Entry.CARD, label, component, banner, icon, card.caption, card.accent));
+                entry = new Entry(Entry.CARD, label, component, null, null, card.caption, card.accent);
             } else {
-                fresh.add(new Entry(label, component, banner, icon));
+                entry = new Entry(label, component, null, null);
             }
+            entry.artworkSource = ri;
+            fresh.add(entry);
         }
         Collections.sort(fresh, (a, b) -> {
             // The owner's own order first; tiles it does not know (new installs) follow by the rule below.
@@ -326,6 +340,9 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             if (ca != cb) return ca ? -1 : 1;
             return a.label.compareToIgnoreCase(b.label);
         });
+        if (!preferredStore.isEmpty() && !PreferredStore.PLAY.equals(preferredStore)) {
+            replaceStoreShortcut(fresh, preferredStore);
+        }
         // Retain the optional Default-home tile until dependent tile-ordering work is merged.
         if (showHomeSettings
                 && pm.resolveActivity(new Intent(Settings.ACTION_HOME_SETTINGS), 0) != null) {
@@ -345,14 +362,105 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         notifyDataSetChanged();
     }
 
+    /** Keep the old tile's current slot without rewriting the user's saved order. */
+    private void replaceStoreShortcut(List<Entry> entries, String preferredStore) {
+        Entry previous = null, store = null;
+        for (Entry entry : entries) {
+            if (PreferredStore.PLAY.equals(entry.pkg)) previous = entry;
+            else if (preferredStore.equals(entry.pkg)) store = entry;
+        }
+        if (previous == null || store == null) return;
+        if (savedRanks.containsKey(store.component.flattenToShortString())) {
+            // An explicit Store App position saved after the upgrade takes precedence.
+            entries.remove(previous);
+        } else {
+            entries.remove(store);
+            store.previousSlot = previous.component;
+            entries.set(entries.indexOf(previous), store);
+        }
+    }
+
+    void invalidateArtwork(String pkg) {
+        if (pkg == null) {
+            artwork.evictAll();
+            return;
+        }
+        for (String key : artwork.snapshot().keySet()) {
+            if (key.startsWith(pkg + "/")) artwork.remove(key);
+        }
+    }
+
+    private Artwork artwork(Entry entry) {
+        if (entry.artworkSource == null) return new Artwork(entry.banner, entry.icon);
+        String key = entry.component.flattenToString();
+        Artwork cached = artwork.get(key);
+        if (cached != null) return cached;
+        PackageManager pm = ctx.getPackageManager();
+        ResolveInfo source = entry.artworkSource;
+        Drawable banner = null;
+        Drawable icon = null;
+        int width = artworkWidth > 0 ? artworkWidth
+                : Math.round(DESIGN_W_DP * ctx.getResources().getDisplayMetrics().density);
+        try {
+            if (banner == null && (!uniformTiles || entry.kind == Entry.CARD)) {
+                banner = bundledBanner(appBanners.get(entry.pkg));
+                if (banner == null) banner = iconTiles.contains(entry.pkg)
+                        ? iconBanner(source.loadIcon(pm)) : loadBanner(pm, source);
+            }
+            if (banner == null) icon = source.loadIcon(pm);
+            if (banner == null && !uniformTiles && ctx.getResources().getBoolean(R.bool.wallpaper_personalization)) {
+                banner = TileArtwork.expandedIcon(ctx, icon, width, tileHeightPx(width));
+                if (banner != null) icon = null;
+            }
+            banner = boundedArtwork(ctx.getResources(), banner, Math.round(width * 1.12f), Math.round(tileHeightPx(width) * 1.12f));
+            int iconSize = Math.round(tileHeightPx(width) * ICON_SHARE * 1.12f);
+            icon = boundedArtwork(ctx.getResources(), icon, iconSize, iconSize);
+        } catch (RuntimeException | OutOfMemoryError unavailable) {
+            banner = null;
+            icon = null;
+        }
+        if (banner == null && icon == null) icon = ctx.getDrawable(R.drawable.ic_apps);
+        Artwork result = new Artwork(banner, icon);
+        artwork.put(key, result);
+        return result;
+    }
+
+    static Drawable boundedArtwork(Resources resources, Drawable drawable, int maxWidth, int maxHeight) {
+        if (drawable == null) return null;
+        int width = drawable.getIntrinsicWidth(), height = drawable.getIntrinsicHeight();
+        if (width <= 0 || height <= 0 || (width <= maxWidth && height <= maxHeight)) return drawable;
+        float scale = WallpaperSize.fitScale(width, height, maxWidth, maxHeight);
+        Bitmap bitmap = Bitmap.createBitmap(Math.max(1, Math.round(width * scale)),
+                Math.max(1, Math.round(height * scale)), Bitmap.Config.ARGB_8888);
+        if (drawable instanceof BitmapDrawable) ((BitmapDrawable) drawable).setFilterBitmap(true);
+        Rect previous = new Rect(drawable.getBounds());
+        drawable.setBounds(0, 0, bitmap.getWidth(), bitmap.getHeight());
+        try {
+            drawable.draw(new Canvas(bitmap));
+        } finally {
+            drawable.setBounds(previous);
+        }
+        bitmap.setDensity(resources.getDisplayMetrics().densityDpi);
+        return new BitmapDrawable(resources, bitmap);
+    }
+
     /** icon_tiles: the app's icon centred on a dark banner-shaped tile, for apps whose own banner crops badly. */
     private Drawable iconBanner(Drawable icon) {
         int w = 320, h = 180, side = 104;
         android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
         android.graphics.Canvas canvas = new android.graphics.Canvas(bmp);
         canvas.drawColor(0xFF15202B);
-        icon.setBounds((w - side) / 2, (h - side) / 2, (w + side) / 2, (h + side) / 2);
-        icon.draw(canvas);
+        int iw = Math.max(1, icon.getIntrinsicWidth()), ih = Math.max(1, icon.getIntrinsicHeight());
+        float scale = side / (float) Math.max(iw, ih);
+        int scaledWidth = Math.max(1, Math.round(iw * scale)), scaledHeight = Math.max(1, Math.round(ih * scale));
+        int left = (w - scaledWidth) / 2, top = (h - scaledHeight) / 2;
+        Rect previous = new Rect(icon.getBounds());
+        icon.setBounds(left, top, left + scaledWidth, top + scaledHeight);
+        try {
+            icon.draw(canvas);
+        } finally {
+            icon.setBounds(previous);
+        }
         return new android.graphics.drawable.BitmapDrawable(ctx.getResources(), bmp);
     }
 
@@ -391,6 +499,7 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
 
     /** Lets go of every tile and its artwork (Home is in the background and memory is short). */
     void clear() {
+        artwork.evictAll();
         items.clear();
         notifyDataSetChanged();
     }
@@ -473,6 +582,12 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
             return;
         }
         h.card.setVisibility(View.VISIBLE);
+        int width = h.card.getLayoutParams().width;
+        if (width > 0 && artworkWidth != width) {
+            artworkWidth = width;
+            artwork.evictAll();
+        }
+        Artwork art = artwork(e);
         h.card.setFocusable(true);
         h.name.setText(e.name);
         // The dock has no labels, unless always_show_names asks for them (DockDecoration then makes room in the band).
@@ -490,21 +605,23 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         h.banner.setScaleY(focused && advancedEffects ? 1.035f : 1f);
         // A fully opaque banner covers the whole card (centerCrop), so the card's own fill under it is drawn for
         // nothing on every frame; keep it under banners with transparent parts and under icon tiles.
-        h.card.setBackground(e.banner != null && e.banner.getOpacity() == PixelFormat.OPAQUE ? null : h.cardBackground);
-        if (uniformTiles && e.banner == null) {
-            if (e.backdrop == null) e.backdrop = backdrop(e.icon, ambientColorAt(position));
-            h.card.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, e.backdrop));
+        h.card.setBackground(art.banner != null && art.banner.getOpacity() == PixelFormat.OPAQUE ? null : h.cardBackground);
+        if ((uniformTiles || ctx.getResources().getBoolean(R.bool.wallpaper_personalization)) && art.banner == null) {
+            if (e.backdrop == null) e.backdrop = backdrop(art.icon, dominantColor(art.icon));
+            GradientDrawable background = new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, e.backdrop);
+            background.setCornerRadius(cornerRadius(artworkWidth, ctx.getResources().getDisplayMetrics().density));
+            h.card.setBackground(background);
         }
-        if (e.banner != null) {
+        if (art.banner != null) {
             h.icon.setImageDrawable(null);
-            h.banner.setImageDrawable(e.banner);
+            h.banner.setImageDrawable(art.banner);
             h.banner.setVisibility(View.VISIBLE);
             h.icon.setVisibility(View.GONE);
             h.label.setVisibility(View.GONE);
         } else {
             h.banner.setImageDrawable(null);
             h.banner.setVisibility(View.GONE);
-            h.icon.setImageDrawable(e.icon);
+            h.icon.setImageDrawable(art.icon);
             h.icon.setVisibility(View.VISIBLE);
             h.label.setText(e.label);
             h.label.setVisibility(uniformTiles ? View.GONE : View.VISIBLE);
@@ -595,8 +712,9 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
      * the owner moved into the dock stays there (#499); else a dock_apps entry.
      */
     private boolean isDocked(Entry e) {
-        if (savedDocked < 0) return favourites.contains(e.pkg);
-        Integer rank = savedRanks.get(e.component.flattenToShortString());
+        ComponentName slot = e.previousSlot == null ? e.component : e.previousSlot;
+        if (savedDocked < 0) return favourites.contains(slot.getPackageName());
+        Integer rank = savedRanks.get(slot.flattenToShortString());
         return rank != null && rank < savedDocked;
     }
 
@@ -673,7 +791,8 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
     Drawable artworkAt(int position) {
         if (position < 0 || position >= items.size()) return null;
         Entry e = items.get(position);
-        return e.banner != null ? e.banner : e.icon;
+        Artwork art = artwork(e);
+        return art.banner != null ? art.banner : art.icon;
     }
 
     float focusScale() {
@@ -685,7 +804,9 @@ public class AppAdapter extends RecyclerView.Adapter<RecyclerView.ViewHolder> {
         if (position < 0 || position >= items.size()) return 0xFF444444;
         Entry e = items.get(position);
         if (e.ambient == 0) {
-            e.ambient = uniformTiles && e.banner == null ? dominantColor(e.icon) : vividColor(e.banner != null ? e.banner : e.icon);
+            Artwork art = artwork(e);
+            e.ambient = uniformTiles && art.banner == null ? dominantColor(art.icon)
+                    : vividColor(art.banner != null ? art.banner : art.icon);
         }
         return e.ambient;
     }

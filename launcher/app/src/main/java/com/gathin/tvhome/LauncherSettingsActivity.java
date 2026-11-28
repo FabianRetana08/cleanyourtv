@@ -125,6 +125,16 @@ public final class LauncherSettingsActivity extends Activity {
         }
         wallpaperChoice = findViewById(R.id.wallpaperChoice);
         wallpaperChoice.setOnClickListener(v -> showWallpaperPicker());
+        if (getResources().getBoolean(R.bool.wallpaper_personalization)) {
+            findViewById(R.id.legacyDockOpacityLabel).setVisibility(View.GONE);
+            ((View) dockChoices[0].getParent()).setVisibility(View.GONE);
+            View personalization = findViewById(R.id.personalizationChoice);
+            personalization.setVisibility(View.VISIBLE);
+            personalization.setOnClickListener(v -> startActivity(new Intent(this, WallpaperSettingsActivity.class)));
+            View store = findViewById(R.id.preferredStoreChoice);
+            store.setVisibility(View.VISIBLE);
+            store.setOnClickListener(v -> PreferredStore.choose(this));
+        }
         animationsChoice = findViewById(R.id.animationsChoice);
         animationsChoice.setOnClickListener(v -> {
             animations = !animations;
@@ -155,9 +165,11 @@ public final class LauncherSettingsActivity extends Activity {
         followThemeChoice = findViewById(R.id.followThemeChoice);
         followThemeChoice.setOnClickListener(v -> {
             if (!hasOnTvChoices()) return;
-            choices.edit().remove("columns").remove(Config.ROWS_BELOW_DOCK_KEY).remove("animations")
+            PersonalWallpaper.followTheme(choices.edit()).remove("columns").remove(Config.ROWS_BELOW_DOCK_KEY).remove("animations")
                     .remove("advanced_effects").remove(Config.WALLPAPER_CHOICE_KEY)
-                    .remove(Config.DOCK_OPACITY_KEY).remove(Config.CLOCK_FORMAT_KEY).remove(OpenOnStart.KEY).commit();
+                    .remove(Config.DOCK_OPACITY_KEY).remove(DockGlass.KEY)
+                    .remove(PreferredStore.KEY)
+                    .remove(Config.CLOCK_FORMAT_KEY).remove(OpenOnStart.KEY).commit();
             Config current = Config.load(this);
             columns = current.columns;
             rowsBelowDock = current.rowsBelowDock;
@@ -175,6 +187,11 @@ public final class LauncherSettingsActivity extends Activity {
         refresh();
         if (config.launcherSettingsButton) reorderChoice.requestFocus();
         else columnChoices[Math.max(0, Math.min(columns - 4, 3))].requestFocus();
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        refresh();
     }
 
     private void reverseRow(TextView[] views) {
@@ -201,9 +218,9 @@ public final class LauncherSettingsActivity extends Activity {
                 .setSingleChoiceItems(labels, checked, (dialog, which) -> {
                     dialog.dismiss();
                     if (which == images.size()) {
-                        choices.edit().putString(Config.WALLPAPER_CHOICE_KEY, "none").apply();
+                        PersonalWallpaper.followTheme(choices.edit()).putString(Config.WALLPAPER_CHOICE_KEY, "none").apply();
                     } else {
-                        choices.edit().putString(Config.WALLPAPER_CHOICE_KEY,
+                        PersonalWallpaper.followTheme(choices.edit()).putString(Config.WALLPAPER_CHOICE_KEY,
                                 images.get(which).getName()).apply();
                     }
                     changed();
@@ -211,7 +228,7 @@ public final class LauncherSettingsActivity extends Activity {
                     refresh();
                 })
                 .setNeutralButton(R.string.wallpaper_theme_default, (dialog, which) -> {
-                    choices.edit().remove(Config.WALLPAPER_CHOICE_KEY).apply();
+                    PersonalWallpaper.followTheme(choices.edit()).remove(Config.WALLPAPER_CHOICE_KEY).apply();
                     changed();
                     refresh();
                 })
@@ -321,9 +338,10 @@ public final class LauncherSettingsActivity extends Activity {
     }
 
     private boolean hasOnTvChoices() {
-        return choices.contains("columns") || choices.contains(Config.ROWS_BELOW_DOCK_KEY)
+        return PersonalWallpaper.selected(this) != null || choices.contains("columns") || choices.contains(Config.ROWS_BELOW_DOCK_KEY)
                 || choices.contains("animations") || choices.contains("advanced_effects")
                 || choices.contains(Config.WALLPAPER_CHOICE_KEY) || choices.contains(Config.DOCK_OPACITY_KEY)
+                || choices.contains(DockGlass.KEY) || choices.contains(PreferredStore.KEY)
                 || choices.contains(Config.CLOCK_FORMAT_KEY) || choices.contains(OpenOnStart.KEY);
     }
 

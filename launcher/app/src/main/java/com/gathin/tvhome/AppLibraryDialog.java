@@ -68,7 +68,8 @@ final class AppLibraryDialog {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     /** Icons loaded for this opening, dropped with it. */
-    private final Map<String, Drawable> icons = new HashMap<>();
+    private final android.util.LruCache<String, Drawable> icons = new android.util.LruCache<>(24);
+    private int iconGeneration;
     private final Set<String> iconsLoading = new HashSet<>();
     private final Runnable dismissed;
     private boolean closed;
@@ -176,7 +177,7 @@ final class AppLibraryDialog {
             closed = true;
             dismissActions();
             stopHighlight();
-            icons.clear();
+            icons.evictAll();
             dismissed.run();
         });
     }
@@ -214,6 +215,14 @@ final class AppLibraryDialog {
 
     void refresh() {
         load(false);
+    }
+
+    void refresh(String pkg) {
+        iconGeneration++;
+        iconsLoading.clear();
+        if (pkg == null) icons.evictAll();
+        else icons.remove(pkg);
+        refresh();
     }
 
     /**
@@ -317,14 +326,18 @@ final class AppLibraryDialog {
         icon.setImageDrawable(cached);
         if (cached != null || !iconsLoading.add(pkg)) return;
         PackageManager pm = activity.getPackageManager();
+        int generation = iconGeneration;
+        int side = Math.round(48 * density);
         LOADER.execute(() -> {
             Drawable loaded;
-            try { loaded = app.loadIcon(pm); }
-            catch (RuntimeException unavailable) { loaded = null; }
+            try {
+                loaded = AppAdapter.boundedArtwork(activity.getResources(), app.loadIcon(pm), side, side);
+            }
+            catch (RuntimeException | OutOfMemoryError unavailable) { loaded = null; }
             Drawable result = loaded;
             main.post(() -> {
+                if (closed || generation != iconGeneration) return;
                 iconsLoading.remove(pkg);
-                if (closed) return;
                 Drawable shown = result != null ? result : activity.getDrawable(R.drawable.ic_apps);
                 icons.put(pkg, shown);
                 // The view may show another app by now; a view bound to it later takes it from the cache.

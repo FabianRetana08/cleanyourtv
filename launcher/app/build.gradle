@@ -2,9 +2,18 @@ plugins {
     id 'com.android.application'
 }
 
+def legacyNougat = providers.gradleProperty('legacyNougat').map { it.toBoolean() }.getOrElse(false)
+def portableTv = legacyNougat || providers.gradleProperty('portableTv').map { it.toBoolean() }.getOrElse(false)
+def previewOnly = providers.gradleProperty('previewOnly').map { it.toBoolean() }.getOrElse(false)
+
 android {
     namespace 'com.gathin.tvhome'
     compileSdk 34
+
+    if (portableTv) {
+        sourceSets.release.res.srcDir 'src/portableTv/res'
+        sourceSets.release.manifest.srcFile 'src/portableTv/AndroidManifest.xml'
+    }
 
     defaultConfig {
         // Opt-in identity for firmware with a package-name HOME allowlist.
@@ -12,6 +21,11 @@ android {
         // ColorOS TV: docs/devices/oppo-k9-55-oppocnm632.md (com.oneplus.tv.launcher2).
         applicationId providers.gradleProperty('launcherApplicationId').getOrElse('com.gathin.tvhome')
         minSdk 26
+        manifestPlaceholders.homeAction = previewOnly
+                ? 'com.gathin.tvhome.action.PREVIEW_HOME' : 'android.intent.action.MAIN'
+        if (legacyNougat) {
+            minSdk 24
+        }
         targetSdk 34
         versionCode 15
         versionName '3.6'
@@ -37,12 +51,16 @@ android {
     }
 
     compileOptions {
+        coreLibraryDesugaringEnabled legacyNougat
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
 }
 
 dependencies {
+    if (legacyNougat) {
+        coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.3'
+    }
     implementation 'androidx.recyclerview:recyclerview:1.3.2'
     implementation 'androidx.dynamicanimation:dynamicanimation:1.0.0'
     // Test only (never in the APK): plain JVM tests for the module card validators, src/test.

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="wallpaper_personalization">Personalización</string>
+    <string name="wallpaper_black">Negro puro</string>
+    <string name="wallpaper_graphite">Gris grafito</string>
+    <string name="wallpaper_night">Degradado azul nocturno</string>
+    <string name="wallpaper_minimal">Degradado oscuro minimalista</string>
+    <string name="preferred_store">Acceso directo a la tienda preferida</string>
+    <string name="preferred_store_default">Conservar los accesos existentes</string>
+    <string name="wallpaper_custom">Imagen personalizada</string>
+    <string name="wallpaper_apply">Aplicar</string>
+    <string name="wallpaper_import">Importar imagen</string>
+    <string name="wallpaper_reset">Restaurar negro</string>
+    <string name="wallpaper_darkness">Oscuridad · %1$d%%</string>
+    <string name="app_bar_opacity">Opacidad de la barra de aplicaciones · %1$d%%</string>
+    <string name="tile_add_favourite">Añadir a favoritos</string>
+    <string name="wallpaper_no_picker">No se pudo acceder al almacenamiento.</string>
+    <string name="wallpaper_internal_storage">Almacenamiento interno</string>
+    <string name="wallpaper_shared_storage">Almacenamiento interno y USB</string>
+    <string name="wallpaper_android_picker">Selector de archivos de Android</string>
+    <string name="wallpaper_parent_folder">Atrás</string>
+    <string name="wallpaper_no_files">No hay imágenes compatibles ni carpetas.</string>
+    <string name="wallpaper_import_failed">No se pudo importar la imagen.</string>
+    <string name="coaxial_tv">TV / Coaxial</string>
+</resources>

@@ -8,6 +8,15 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class WallpaperSizeTest {
+    @Test public void importBoundsTheLongSideBeforeDecoding() {
+        assertEquals(4, WallpaperSize.importSampleSize(4032, 3024, 720, 1280));
+        assertEquals(32, WallpaperSize.importSampleSize(65535, 719, 1280, 720));
+    }
+
+    @Test public void importedWallpaperFitsWithoutUpscalingOrCropping() {
+        assertEquals(1f, WallpaperSize.fitScale(320, 240, 1280, 720), 0f);
+        assertEquals(0.3f, WallpaperSize.fitScale(3200, 2400, 1280, 720), 0.0001f);
+    }
     @Test public void veryWidePictureIsRefused() {
         assertFalse(WallpaperSize.accepted(65535, 2159));
     }

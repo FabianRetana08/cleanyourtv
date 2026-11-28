@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.PorterDuff;
+import android.os.Build;
 import android.graphics.Canvas;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
@@ -46,6 +48,8 @@ final class WallpaperPlayer {
     private final int height;
     /** wallpaper_dim as an ARGB black, painted into each picture once instead of a full-screen shade view. */
     private final int dimColor;
+    private final PersonalWallpaper personal;
+    private final File personalFile;
     /** The picture on screen, released once the next one has been drawn. */
     private Bitmap current;
     private boolean active;
@@ -67,11 +71,14 @@ final class WallpaperPlayer {
     WallpaperPlayer(Context context, FrameLayout root, Config config) {
         this.root = root;
         backgroundColor = config.backgroundColor;
-        files = new ArrayList<>(config.wallpapers);
+        personal = PersonalWallpaper.selected(context);
+        personalFile = personal == PersonalWallpaper.CUSTOM ? PersonalWallpaper.imported(context) : null;
+        files = personal == null ? new ArrayList<>(config.wallpapers) : new ArrayList<>();
         interval = config.wallpaperRotationMinutes * 60_000L;
         bitmapConfig = config.wallpaperTrueColor ? Bitmap.Config.ARGB_8888 : Bitmap.Config.RGB_565;
         // The dim is painted into the picture (decode), so no full-screen shade layer is drawn on every frame.
-        dimColor = config.wallpaperDim > 0 ? (config.wallpaperDim * 255 / 100) << 24 : 0;
+        dimColor = personal != null ? PersonalWallpaper.overlay(PersonalWallpaper.darkness(context))
+                : config.wallpaperDim > 0 ? (config.wallpaperDim * 255 / 100) << 24 : 0;
         order = config.wallpaperOrder;
         preferences = context.getSharedPreferences("wallpaper_rotation", Context.MODE_PRIVATE);
         moods = config.wallpaperMoods;
@@ -93,11 +100,23 @@ final class WallpaperPlayer {
         names = config.wallpaperCaptions && config.wallpaperEnabled && !files.isEmpty()
                 ? WallpaperCaptions.read(files.get(0).getParentFile()) : Collections.emptyMap();
         caption = names.isEmpty() ? null : makeCaption(context, root);
-        if (config.wallpaperEnabled && !files.isEmpty()) {
-            root.addView(image, 0, new FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (personal != null) {
+            root.setBackground(personal.backdrop(PersonalWallpaper.darkness(context)));
+            if (personal.image) {
+                image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                image.setColorFilter(dimColor, PorterDuff.Mode.SRC_ATOP);
+                image.setForeground(PersonalWallpaper.scrim());
+                attachImage();
+            }
+        } else if (config.wallpaperEnabled && !files.isEmpty()) {
+            attachImage();
             showFirst();
         }
+    }
+
+    private void attachImage() {
+        root.addView(image, 0, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
     }
 
     /**
@@ -147,7 +166,7 @@ final class WallpaperPlayer {
         // let Android reclaim its native buffer after rendering releases it instead of recycling it mid-frame.
         current = null;
         displayed = "";
-        root.setBackgroundColor(backgroundColor);
+        if (personal == null) root.setBackgroundColor(backgroundColor);
     }
 
     /** The pictures the rotation picks from now: wallpaper_moods' group for the time of day, or the whole collection. */
@@ -164,11 +183,17 @@ final class WallpaperPlayer {
     void close() {
         active = false;
         closed = true;
+        if (personal != null) releaseForMemoryPressure();
         decoder.shutdownNow();
     }
 
     void update() {
-        if (!active || closed || loading || files.isEmpty()) return;
+        if (!active || closed || loading) return;
+        if (personal != null) {
+            if (personal.image && current == null && displayed.isEmpty()) loadPersonal();
+            return;
+        }
+        if (files.isEmpty()) return;
         String previous = preferences.getString("image", "");
         // A picture outside the time of day's group (the group changed) is replaced at once, not after the interval.
         List<File> playable = playable();
@@ -201,6 +226,28 @@ final class WallpaperPlayer {
                     preferences.edit().putString("image", displayed)
                             .putLong("changed", System.currentTimeMillis()).apply();
                 }
+            });
+        });
+    }
+
+    private void loadPersonal() {
+        loading = true;
+        decoder.execute(() -> {
+            Bitmap bitmap;
+            try {
+                bitmap = personal.decode(root.getResources(), personalFile, false);
+            } catch (RuntimeException | OutOfMemoryError failure) {
+                bitmap = null;
+            }
+            Bitmap selected = bitmap;
+            root.post(() -> {
+                loading = false;
+                if (closed || !active) {
+                    if (selected != null) selected.recycle();
+                    return;
+                }
+                if (selected != null) show(selected);
+                displayed = personal.name();
             });
         });
     }
@@ -288,7 +335,7 @@ final class WallpaperPlayer {
         Bitmap old = current;
         current = bitmap;
         // The wallpaper covers the whole root; avoid drawing the fallback colour under it.
-        root.setBackground(null);
+        if (personal == null) root.setBackground(null);
         image.setImageBitmap(bitmap);
         if (old != null && old != bitmap) image.postDelayed(old::recycle, 500);
     }
@@ -314,11 +361,14 @@ final class WallpaperPlayer {
             // Into sRGB once, here. A photo with an Adobe RGB or Display P3 profile otherwise keeps that colour space
             // and the GPU converts the full-screen picture on every frame: ~90% late frames on a MiTV-MOOQ1 (Mali,
             // Android 10) against 0% for the same picture without the profile.
-            options.inPreferredColorSpace = android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                options.inPreferredColorSpace = android.graphics.ColorSpace.get(android.graphics.ColorSpace.Named.SRGB);
+            }
             options.inMutable = dimColor != 0;
             Bitmap decoded = BitmapFactory.decodeFile(file.getPath(), options);
             if (decoded == null) return null;
             if (dimColor != 0) new Canvas(decoded).drawColor(dimColor);
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return decoded;
             // One copy in GPU memory instead of a software bitmap plus its texture; the decode stays off the UI
             // thread for rotations, and Home's return no longer uploads 4-8 MB to the GPU.
             Bitmap gpu = decoded.copy(Bitmap.Config.HARDWARE, false);

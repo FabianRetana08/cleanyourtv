@@ -14,6 +14,17 @@ final class WallpaperSize {
         return width > 0 && height > 0 && (long) width * height <= MAX_PIXELS;
     }
 
+    /** A sampled import decodes to at most twice each side of its final size. */
+    static int importSampleSize(int width, int height, int maxWidth, int maxHeight) {
+        int sample = 1;
+        while (width / sample > maxWidth * 2 || height / sample > maxHeight * 2) sample *= 2;
+        return sample;
+    }
+
+    static float fitScale(int width, int height, int maxWidth, int maxHeight) {
+        return Math.min(1f, Math.min((float) maxWidth / width, (float) maxHeight / height));
+    }
+
     /** The largest power-of-two sample size that still covers the screen in both directions. */
     static int sampleSize(int width, int height, int screenW, int screenH) {
         int sample = 1;

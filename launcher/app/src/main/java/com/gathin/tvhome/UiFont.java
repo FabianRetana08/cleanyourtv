@@ -3,7 +3,10 @@ package com.gathin.tvhome;
 import android.content.Context;
 import android.content.res.Resources;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.util.TypedValue;
+
+import androidx.core.content.res.ResourcesCompat;
 
 /**
  * The typeface behind one of the font_* strings in res/values/fonts.xml, for views built in code. The string
@@ -17,7 +20,10 @@ final class UiFont {
         TypedValue value = new TypedValue();
         res.getValue(fontString, value, true);
         String name = String.valueOf(value.string);
-        if (name.startsWith("res/")) return res.getFont(value.resourceId);
+        if (name.startsWith("res/")) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) return res.getFont(value.resourceId);
+            return ResourcesCompat.getFont(context, value.resourceId);
+        }
         return Typeface.create(name, Typeface.NORMAL);
     }
 }
